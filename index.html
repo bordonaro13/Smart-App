@@ -391,8 +391,7 @@
         return Promise.resolve();
       }
 
-      var query = "MedicationRequest?patient=" + encodeURIComponent(patientId)
-        + "&_sort=-authored&_count=50";
+      var query = "MedicationRequest?patient=" + encodeURIComponent(patientId) + "&_count=50";
 
       return client.request(query)
         .then(function (bundle) {
@@ -424,11 +423,12 @@
           renderMedicationTable(rows);
           tableNode.hidden = false;
         })
-        .catch(function () {
+        .catch(function (err) {
+          console.error("MedicationRequest error:", err);
           statusNode.hidden = true;
           tableNode.hidden = true;
           errorNode.hidden = false;
-          errorNode.textContent = "Medications could not be loaded right now. Your patient identity is still shown above.";
+          errorNode.textContent = "Medications could not be loaded: " + (err && err.message ? err.message : String(err));
         });
     }
   </script>
