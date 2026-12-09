@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My record | SMART Patient App</title>
+  <title>My medications | SMART Patient App</title>
   <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.1/bundle/fhir-client.js"></script>
   <style>
     :root {
@@ -153,12 +153,12 @@
 </head>
 <body>
   <main>
-    <h1 id="page-title">My record</h1>
-    <p id="loading-status" class="status" role="status" aria-live="polite" hidden>Loading patient record…</p>
+    <h1 id="page-title">My medications</h1>
+    <p id="loading-status" class="status" role="status" aria-live="polite" hidden>Loading patient medications…</p>
 
     <section id="signed-out" class="card">
       <h2>Signed out</h2>
-      <p>Sign in as the patient to see your record from the SMART sandbox.</p>
+      <p>Sign in as the patient to see your medications from the SMART sandbox.</p>
       <ul>
         <li><a href="./launch.html">Sign in</a></li>
         <li><a href="./health.html">Health check</a></li>
@@ -188,20 +188,21 @@
       <p><a href="./" id="sign-out">Sign out</a></p>
     </section>
 
-    <section id="observations" class="card" hidden>
-      <h2>Recent results</h2>
-      <p id="obs-status" class="status" role="status" aria-live="polite" hidden></p>
-      <p id="obs-error" class="error" role="alert" hidden></p>
-      <table id="obs-table" hidden>
-        <caption>Most recent recorded observations</caption>
+    <section id="medications" class="card" hidden>
+      <h2>Medications</h2>
+      <p id="med-status" class="status" role="status" aria-live="polite" hidden></p>
+      <p id="med-error" class="error" role="alert" hidden></p>
+      <table id="med-table" hidden>
+        <caption>Recorded medication requests</caption>
         <thead>
           <tr>
-            <th scope="col">Observation</th>
-            <th scope="col">Value</th>
+            <th scope="col">Medication</th>
+            <th scope="col">Status</th>
+            <th scope="col">Instructions</th>
             <th scope="col">Date</th>
           </tr>
         </thead>
-        <tbody id="obs-rows"></tbody>
+        <tbody id="med-rows"></tbody>
       </table>
     </section>
 
@@ -209,8 +210,6 @@
   </main>
 
   <script>
-    var OBSERVATION_CODES = ["8302-2", "85354-9", "8480-6", "8462-4", "2085-9", "13457-7"];
-
     var params = new URLSearchParams(location.search);
     var cameBackFromAuth = params.has("code") || params.has("error") || params.has("state");
 
@@ -219,14 +218,12 @@
       document.getElementById("loading-status").hidden = false;
     }
 
-    // ready() finishes the redirect: it trades the code for a token and
-    // restores that session on later visits. It rejects when nobody is signed in.
     FHIR.oauth2.ready()
       .then(function (client) {
         return client.patient.read().then(function (patient) {
           document.getElementById("loading-status").hidden = true;
           showPatient(patient);
-          return loadObservations(client);
+          return loadMedications(client);
         });
       })
       .catch(function (error) {
@@ -248,11 +245,11 @@
       document.getElementById("signed-out").hidden = true;
       document.getElementById("record").hidden = false;
       document.title = displayName !== "Name not recorded"
-        ? displayName + " — Patient Record"
-        : "My record | SMART Patient App";
+        ? displayName + " — Medications"
+        : "My medications | SMART Patient App";
       document.getElementById("page-title").textContent = displayName !== "Name not recorded"
-        ? displayName + " — Patient Record"
-        : "My record";
+        ? displayName + " — Medications"
+        : "My medications";
       document.getElementById("name").textContent = displayName;
       document.getElementById("gender").textContent = patient.gender || "Not recorded";
       document.getElementById("birth-date").textContent = patient.birthDate || "Not recorded";
@@ -265,8 +262,6 @@
       node.textContent = error && error.message ? error.message : String(error);
     }
 
-    // FHIR Patient.name is a list. Prefer the official name, then the first one.
-    // given and family are optional, so don't read them without checking.
     function formatName(patient) {
       var names = Array.isArray(patient.name) ? patient.name : [];
       var name = names.filter(function (item) {
@@ -299,27 +294,7 @@
       return age + " years";
     }
 
-    /**
-     * What it requests: Nothing (extracts a comparable timestamp from an Observation).
-     * Which field it reads: Observation.effectiveDateTime or Observation.issued.
-     * What the student should see: Newer observations sorted before older ones so the latest reading wins.
-     */
-    function getObservationTime(obs) {
-      var raw = obs && (obs.effectiveDateTime || obs.issued);
-      if (!raw) {
-        return 0;
-      }
-      var parsed = Date.parse(raw);
-      return Number.isNaN(parsed) ? 0 : parsed;
-    }
-
-    /**
-     * What it requests: Nothing (formats a FHIR date or dateTime string for display).
-     * Which field it reads: Observation.effectiveDateTime or Observation.issued.
-     * What the student should see: A readable date beside the observation value, or blank when no date is present.
-     */
-    function formatObservationDate(obs) {
-      var raw = obs && (obs.effectiveDateTime || obs.issued);
+    function formatDate(raw) {
       if (!raw) {
         return "";
       }
@@ -334,95 +309,40 @@
       });
     }
 
-    /**
-     * What it requests: Nothing (reads a numeric quantity observation and its unit).
-     * Which field it reads: Observation.valueQuantity.value, Observation.valueQuantity.unit, effectiveDateTime, and issued.
-     * What the student should see: "<value> <unit>" and the date, or "Not recorded" if no numeric value exists.
-     */
-    function formatQuantityResult(obs) {
-      if (!obs || !obs.valueQuantity || typeof obs.valueQuantity.value !== "number") {
-        return {
-          value: "Not recorded",
-          date: obs ? formatObservationDate(obs) : ""
-        };
-      }
-      var unit = obs.valueQuantity.unit ? " " + obs.valueQuantity.unit : "";
-      return {
-        value: obs.valueQuantity.value + unit,
-        date: formatObservationDate(obs)
-      };
-    }
-
-    /**
-     * What it requests: Nothing (extracts blood pressure from panel 85354-9 components or separate 8480-6/8462-4 observations).
-     * Which field it reads: Observation.component[].code.coding[].code and component[].valueQuantity, or standalone Observation.valueQuantity.
-     * What the student should see: "<systolic>/<diastolic> <unit>" and the date, or "Not recorded" if incomplete.
-     */
-    function formatBloodPressure(byCode) {
-      var panels = byCode["85354-9"] || [];
-      for (var i = 0; i < panels.length; i += 1) {
-        var components = Array.isArray(panels[i].component) ? panels[i].component : [];
-        var sys = null;
-        var dia = null;
-
-        for (var j = 0; j < components.length; j += 1) {
-          var comp = components[j];
-          var codings = comp && comp.code && Array.isArray(comp.code.coding) ? comp.code.coding : [];
-          var isSys = codings.some(function (c) { return c && c.code === "8480-6"; });
-          var isDia = codings.some(function (c) { return c && c.code === "8462-4"; });
-
-          if (isSys && comp.valueQuantity && typeof comp.valueQuantity.value === "number") {
-            sys = comp.valueQuantity;
-          }
-          if (isDia && comp.valueQuantity && typeof comp.valueQuantity.value === "number") {
-            dia = comp.valueQuantity;
+    function getMedicationName(medReq) {
+      if (medReq && medReq.medicationCodeableConcept) {
+        if (medReq.medicationCodeableConcept.text) {
+          return medReq.medicationCodeableConcept.text;
+        }
+        var codings = medReq.medicationCodeableConcept.coding;
+        if (Array.isArray(codings)) {
+          for (var i = 0; i < codings.length; i += 1) {
+            if (codings[i] && codings[i].display) {
+              return codings[i].display;
+            }
           }
         }
-
-        if (sys && dia) {
-          var panelUnit = sys.unit || dia.unit || "mmHg";
-          return {
-            label: "Blood pressure",
-            value: sys.value + "/" + dia.value + " " + panelUnit,
-            date: formatObservationDate(panels[i])
-          };
-        }
       }
-
-      var latestSys = (byCode["8480-6"] || [])[0];
-      var latestDia = (byCode["8462-4"] || [])[0];
-      var sysVal = latestSys && latestSys.valueQuantity && typeof latestSys.valueQuantity.value === "number"
-        ? latestSys.valueQuantity.value
-        : null;
-      var diaVal = latestDia && latestDia.valueQuantity && typeof latestDia.valueQuantity.value === "number"
-        ? latestDia.valueQuantity.value
-        : null;
-
-      if (sysVal !== null && diaVal !== null) {
-        var sepUnit = (latestSys.valueQuantity && latestSys.valueQuantity.unit)
-          || (latestDia.valueQuantity && latestDia.valueQuantity.unit)
-          || "mmHg";
-        return {
-          label: "Blood pressure",
-          value: sysVal + "/" + diaVal + " " + sepUnit,
-          date: formatObservationDate(latestSys) || formatObservationDate(latestDia)
-        };
+      if (medReq && medReq.medicationReference && medReq.medicationReference.display) {
+        return medReq.medicationReference.display;
       }
-
-      return {
-        label: "Blood pressure",
-        value: "Not recorded",
-        date: ""
-      };
+      return "Unnamed medication";
     }
 
-    /**
-     * What it requests: Nothing (renders the four observation rows into the Recent results table).
-     * Which field it reads: Formatted label, value, and date objects for Height, Blood pressure, HDL, and LDL.
-     * What the student should see: Four labeled rows in Recent results with values, units, and dates.
-     */
-    function renderObservationTable(rows) {
-      var tbody = document.getElementById("obs-rows");
+    function getDosageText(medReq) {
+      var instructions = medReq && Array.isArray(medReq.dosageInstruction)
+        ? medReq.dosageInstruction
+        : [];
+      for (var i = 0; i < instructions.length; i += 1) {
+        if (instructions[i] && instructions[i].text) {
+          return instructions[i].text;
+        }
+      }
+      return "Not specified";
+    }
+
+    function renderMedicationTable(rows) {
+      var tbody = document.getElementById("med-rows");
       tbody.textContent = "";
 
       for (var i = 0; i < rows.length; i += 1) {
@@ -431,117 +351,84 @@
 
         var th = document.createElement("th");
         th.setAttribute("scope", "row");
-        th.textContent = row.label;
+        th.textContent = row.name;
 
-        var tdValue = document.createElement("td");
-        tdValue.textContent = row.value;
+        var tdStatus = document.createElement("td");
+        tdStatus.textContent = row.status;
+
+        var tdDosage = document.createElement("td");
+        tdDosage.textContent = row.dosage;
 
         var tdDate = document.createElement("td");
         tdDate.textContent = row.date;
 
         tr.appendChild(th);
-        tr.appendChild(tdValue);
+        tr.appendChild(tdStatus);
+        tr.appendChild(tdDosage);
         tr.appendChild(tdDate);
         tbody.appendChild(tr);
       }
     }
 
-    /**
-     * What it requests: GET Observation resources for the signed-in patient and target LOINC codes.
-     * Which field it reads: FHIR Bundle.entry[].resource and Observation fields (code, effectiveDateTime, issued, valueQuantity, component).
-     * What the student should see: The Recent results table, an empty-state message when no matching observations exist, or a plain-language error while keeping patient identity visible.
-     */
-    function loadObservations(client) {
-      var section = document.getElementById("observations");
-      var statusNode = document.getElementById("obs-status");
-      var errorNode = document.getElementById("obs-error");
-      var tableNode = document.getElementById("obs-table");
+    function loadMedications(client) {
+      var section = document.getElementById("medications");
+      var statusNode = document.getElementById("med-status");
+      var errorNode = document.getElementById("med-error");
+      var tableNode = document.getElementById("med-table");
 
       section.hidden = false;
       errorNode.hidden = true;
       errorNode.textContent = "";
       tableNode.hidden = true;
       statusNode.hidden = false;
-      statusNode.textContent = "Loading recent results…";
+      statusNode.textContent = "Loading medications…";
 
       var patientId = client && client.patient && client.patient.id;
       if (!patientId) {
         statusNode.hidden = true;
         errorNode.hidden = false;
-        errorNode.textContent = "Could not load recent results because the patient ID is missing.";
+        errorNode.textContent = "Could not load medications because the patient ID is missing.";
         return Promise.resolve();
       }
 
-      var query = "Observation?patient=" + encodeURIComponent(patientId)
-        + "&code=" + encodeURIComponent(OBSERVATION_CODES.join(","))
-        + "&_sort=-date&_count=50";
+      var query = "MedicationRequest?patient=" + encodeURIComponent(patientId)
+        + "&_sort=-authored&_count=50";
 
       return client.request(query)
         .then(function (bundle) {
-          var byCode = {
-            "8302-2": [],
-            "85354-9": [],
-            "8480-6": [],
-            "8462-4": [],
-            "2085-9": [],
-            "13457-7": []
-          };
-
           var entries = bundle && Array.isArray(bundle.entry) ? bundle.entry : [];
-          var matchedCount = 0;
+          var rows = [];
 
           for (var i = 0; i < entries.length; i += 1) {
             var resource = entries[i] && entries[i].resource;
-            if (!resource || resource.resourceType !== "Observation") {
+            if (!resource || resource.resourceType !== "MedicationRequest") {
               continue;
             }
-            var codings = resource.code && Array.isArray(resource.code.coding)
-              ? resource.code.coding
-              : [];
-
-            for (var j = 0; j < codings.length; j += 1) {
-              var code = codings[j] && codings[j].code;
-              if (code && Object.prototype.hasOwnProperty.call(byCode, code)) {
-                byCode[code].push(resource);
-                matchedCount += 1;
-              }
-            }
+            rows.push({
+              name: getMedicationName(resource),
+              status: resource.status || "Unknown",
+              dosage: getDosageText(resource),
+              date: formatDate(resource.authoredOn)
+            });
           }
 
           statusNode.hidden = true;
 
-          if (matchedCount === 0) {
+          if (rows.length === 0) {
             tableNode.hidden = true;
             statusNode.hidden = false;
-            statusNode.textContent = "The sandbox patient has no matching observations.";
+            statusNode.textContent = "No medications found for this patient.";
             return;
           }
 
-          Object.keys(byCode).forEach(function (code) {
-            byCode[code].sort(function (a, b) {
-              return getObservationTime(b) - getObservationTime(a);
-            });
-          });
-
-          var height = formatQuantityResult(byCode["8302-2"][0]);
-          var bp = formatBloodPressure(byCode);
-          var hdl = formatQuantityResult(byCode["2085-9"][0]);
-          var ldl = formatQuantityResult(byCode["13457-7"][0]);
-
-          renderObservationTable([
-            { label: "Height", value: height.value, date: height.date },
-            bp,
-            { label: "HDL", value: hdl.value, date: hdl.date },
-            { label: "LDL", value: ldl.value, date: ldl.date }
-          ]);
-
+          renderMedicationTable(rows);
           tableNode.hidden = false;
         })
         .catch(function () {
           statusNode.hidden = true;
           tableNode.hidden = true;
           errorNode.hidden = false;
-          errorNode.textContent = "Recent results could not be loaded right now. Your patient identity is still shown above.";
+          errorNode.textContent = "Medications could not be loaded right now. Your patient identity is still shown above.";
         });
     }
   </script>
