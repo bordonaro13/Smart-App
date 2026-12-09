@@ -43,11 +43,6 @@
     <p id="error" class="error" hidden></p>
   </main>
   <script>
-    // Patient standalone against the SMART Health IT R4 sandbox.
-    // The sandbox reads the "/sim/..." segment and shows a patient login
-    // because the launch type is patient-standalone (the 3 below).
-    // A different iss on the query string wins, so the SMART Launcher can
-    // still start this same page.
     var params = new URLSearchParams(location.search);
     var launchOptions = [
       3, "", "", "AUTO",
@@ -61,13 +56,8 @@
       + "/fhir";
 
     var launchConfig = {
-      // Public client. The sandbox does not require a registered secret.
       clientId: "my_web_app",
-      // launch/patient asks the sandbox to pick the patient during sign-in;
-      // patient/Observation.read allows reading the patient's observations.
-      scope: "launch/patient openid fhirUser patient/Patient.read patient/Observation.read",
-      // Must be this app's index.html. fhir-client turns the relative URL
-      // into the full GitHub Pages URL before sending it.
+      scope: "launch/patient openid fhirUser patient/Patient.read patient/MedicationRequest.read",
       redirectUri: "index.html",
       iss: params.get("iss") || sandboxIss
     };
@@ -76,8 +66,6 @@
       launchConfig.launch = params.get("launch");
     }
 
-    // authorize() redirects the browser. Code after it does not run
-    // unless the sandbox cannot be reached.
     FHIR.oauth2.authorize(launchConfig).catch(function (error) {
       document.querySelector("h1").textContent = "Could not start sign-in";
       var errorNode = document.getElementById("error");
